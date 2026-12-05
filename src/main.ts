@@ -10,6 +10,7 @@ import { initDraggableModals, loadSeekPrefs, loadRulerPrefs, loadVolumePref, loa
 import { setupTagOcrRedefine, setupOcrCheckboxExclusivity } from './tags/index.js';
 import { doesPlayerSupportHevcPlayback, doesPlayerSupportHevcPlaybackSync } from './utils/common.js';
 import { setupPlayerErrorFallback } from './player/index.js';
+import { setupCloseDownloadsPrompt } from './ui/close-downloads-modal.js';
 import { syncMenuShortcutHints } from './ui/shortcuts.js';
 import { setupExportMenu } from './ui/export-menu.js';
 
@@ -191,6 +192,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   /* ── Fallback automático em erro de decode ── */
   setupPlayerErrorFallback();
+  void setupCloseDownloadsPrompt();
 
   loadWaveformViewState();
   setupAudioModelsUI();

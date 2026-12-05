@@ -49,7 +49,7 @@ Resources based on FFmpeg:
 *   Copy to clipboard.
 *   Import of files `.txt` or pasted text.
 *   Extracting notes embedded in the video's metadata via `ffprobe` /ExifTool.
-*   **Open video from a link** (`Ctrl+Shift+L` or File › Open Video from Link…): downloads the video (e.g. a signed CloudFront link) to `Downloads/Decupagem` and opens it as a local file.
+*   **Open video from a link** (`Ctrl+Shift+L` or File › Open Video from Link…): downloads the video (e.g. a signed CloudFront link) to `Downloads/Decupagem` and opens it as a local file. When closing the app, it asks which of these videos to delete.
 
 ### Reproduction
 

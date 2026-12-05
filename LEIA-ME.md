@@ -49,7 +49,7 @@ Recursos baseados em FFmpeg:
 * Cópia para a área de transferência.
 * Importação de arquivos `.txt` ou texto colado.
 * Extração de anotações incorporadas nos metadados do vídeo via `ffprobe`/ExifTool.
-* **Abrir vídeo por link** (`Ctrl+Shift+L` ou Arquivo › Abrir Vídeo por Link…): baixa o vídeo (ex.: link assinado do CloudFront) para `Downloads/Decupagem` e abre como arquivo local.
+* **Abrir vídeo por link** (`Ctrl+Shift+L` ou Arquivo › Abrir Vídeo por Link…): baixa o vídeo (ex.: link assinado do CloudFront) para `Downloads/Decupagem` e abre como arquivo local. Ao fechar o app, ele pergunta quais desses vídeos apagar.
 
 ### Reprodução
 

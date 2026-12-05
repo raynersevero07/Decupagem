@@ -1215,6 +1215,89 @@ fn media_url(path: String) -> Result<String, String> {
     Ok(format!("http://127.0.0.1:{}/m/{}/{}", port, token, name))
 }
 
+// ═══════════════════════════════════════════════════════════
+// AO FECHAR: oferecer apagar vídeos baixados por link
+// ═══════════════════════════════════════════════════════════
+
+lazy_static! {
+    static ref ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
+    static ref LAST_CLOSE_ASK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+}
+
+#[derive(Clone, Serialize)]
+struct DownloadedVideo {
+    path: String,
+    name: String,
+    size: u64,
+}
+
+fn downloaded_videos() -> Vec<DownloadedVideo> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(url_download_dir()) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            if !p.is_file() || name.starts_with('.') {
+                continue;
+            }
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            out.push(DownloadedVideo { path: p.to_string_lossy().to_string(), name, size });
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[tauri::command]
+fn list_downloaded_videos() -> Vec<DownloadedVideo> {
+    downloaded_videos()
+}
+
+/// Apaga os arquivos escolhidos (só dentro de Downloads/Decupagem) e encerra o app.
+#[tauri::command]
+fn finish_close(app: tauri::AppHandle, delete_paths: Vec<String>) -> Result<(), String> {
+    let dir = url_download_dir().canonicalize().unwrap_or_else(|_| url_download_dir());
+    for p in delete_paths {
+        let pb = PathBuf::from(&p);
+        let ok = pb
+            .canonicalize()
+            .ok()
+            .and_then(|c| c.parent().map(|par| par == dir.as_path()))
+            .unwrap_or(false);
+        if !ok {
+            log_warn(&format!("finish_close | ignorado (fora da pasta): {}", p));
+            continue;
+        }
+        match std::fs::remove_file(&pb) {
+            Ok(_) => log_info(&format!("finish_close | apagado {}", p)),
+            Err(e) => log_warn(&format!("finish_close | erro ao apagar {}: {}", p, e)),
+        }
+    }
+    ALLOW_CLOSE.store(true, Ordering::Relaxed);
+    app.exit(0);
+    Ok(())
+}
+
+/// true = pode fechar já; false = perguntamos ao usuário (evento enviado ao frontend)
+fn ask_before_close(window: &tauri::Window) -> bool {
+    if ALLOW_CLOSE.load(Ordering::Relaxed) || downloaded_videos().is_empty() {
+        return true;
+    }
+    // Segurança: segundo pedido de fechar em menos de 3 s fecha direto
+    // (evita o app ficar preso se a janela de pergunta não abrir).
+    {
+        let mut last = LAST_CLOSE_ASK.lock().unwrap();
+        let now = std::time::Instant::now();
+        if let Some(t) = *last {
+            if now.duration_since(t) < std::time::Duration::from_secs(3) {
+                return true;
+            }
+        }
+        *last = Some(now);
+    }
+    window.emit("app-close-requested", ()).is_err()
+}
+
 fn main() {
     // Captura panics e loga no arquivo
     std::panic::set_hook(Box::new(|info| {
@@ -1227,7 +1310,43 @@ fn main() {
     // macOS: menu padrão do sistema (Editar → Copiar/Colar, Cmd+Q etc.).
     // Sem ele, Cmd+V não funciona nos campos de texto do WebView.
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(tauri::Menu::os_default("Decupagem"));
+    let builder = {
+        use tauri::{CustomMenuItem, Menu, MenuItem, Submenu};
+        let app_menu = Menu::new()
+            .add_native_item(MenuItem::About("Decupagem".into(), Default::default()))
+            .add_native_item(MenuItem::Separator)
+            .add_native_item(MenuItem::Hide)
+            .add_native_item(MenuItem::HideOthers)
+            .add_native_item(MenuItem::ShowAll)
+            .add_native_item(MenuItem::Separator)
+            .add_item(CustomMenuItem::new("quit", "Sair do Decupagem").accelerator("CmdOrCtrl+Q"));
+        let edit_menu = Menu::new()
+            .add_native_item(MenuItem::Undo)
+            .add_native_item(MenuItem::Redo)
+            .add_native_item(MenuItem::Separator)
+            .add_native_item(MenuItem::Cut)
+            .add_native_item(MenuItem::Copy)
+            .add_native_item(MenuItem::Paste)
+            .add_native_item(MenuItem::SelectAll);
+        let window_menu = Menu::new()
+            .add_native_item(MenuItem::Minimize)
+            .add_native_item(MenuItem::Zoom);
+        builder
+            .menu(
+                Menu::new()
+                    .add_submenu(Submenu::new("Decupagem", app_menu))
+                    .add_submenu(Submenu::new("Editar", edit_menu))
+                    .add_submenu(Submenu::new("Janela", window_menu)),
+            )
+            .on_menu_event(|event| {
+                if event.menu_item_id() == "quit" {
+                    let w = event.window();
+                    if ask_before_close(w) {
+                        w.app_handle().exit(0);
+                    }
+                }
+            })
+    };
 
     builder
         .setup(|app| {
@@ -1237,11 +1356,16 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|event| {
+        .on_window_event(|event| match event.event() {
             // Reaplica quando uma nova janela é criada ou focada
-            if let tauri::WindowEvent::Focused(true) = event.event() {
-                setup_browser_shortcut_blockers(event.window());
+            tauri::WindowEvent::Focused(true) => setup_browser_shortcut_blockers(event.window()),
+            // Ao fechar: se houver vídeos baixados por link, pergunta antes
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                if !ask_before_close(event.window()) {
+                    api.prevent_close();
+                }
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             generate_waveform,
@@ -1257,6 +1381,8 @@ fn main() {
             export_logs,
             download_url,
             media_url,
+            list_downloaded_videos,
+            finish_close,
         ])
         .run(tauri::generate_context!())
         .expect("error");
