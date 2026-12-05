@@ -1048,6 +1048,173 @@ async fn download_url(window: tauri::Window, job_id: String, url: String) -> Res
     }
 }
 
+// ═══════════════════════════════════════════════════════════
+// SERVIDOR LOCAL DE MÍDIA (streaming com Range)
+// O protocolo asset:// do Tauri 1 lê o arquivo inteiro para a memória
+// quando o player não manda Range — vídeos grandes (>~1 GB) falham no
+// macOS. Este servidor em 127.0.0.1 entrega só os trechos pedidos.
+// ═══════════════════════════════════════════════════════════
+
+lazy_static! {
+    static ref MEDIA_FILES: Mutex<HashMap<String, PathBuf>> = Mutex::new(HashMap::new());
+    static ref MEDIA_PORT: Mutex<Option<u16>> = Mutex::new(None);
+}
+
+fn media_mime(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") | Some("aac") => "audio/mp4",
+        Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
+        Some("ogg") | Some("opus") => "audio/ogg",
+        _ => "application/octet-stream",
+    }
+}
+
+fn handle_media_conn(mut stream: std::net::TcpStream) {
+    use std::io::{Read, Seek, SeekFrom};
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+
+    // Lê cabeçalhos (até \r\n\r\n)
+    let mut head = Vec::with_capacity(2048);
+    let mut b = [0u8; 1024];
+    loop {
+        match stream.read(&mut b) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                head.extend_from_slice(&b[..n]);
+                if head.windows(4).any(|w| w == b"\r\n\r\n") || head.len() > 32 * 1024 {
+                    break;
+                }
+            }
+        }
+    }
+    let head = String::from_utf8_lossy(&head).to_string();
+    let mut lines = head.split("\r\n");
+    let req = lines.next().unwrap_or("");
+    let mut parts = req.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let target = parts.next().unwrap_or("").to_string();
+    let mut range: Option<String> = None;
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("range") {
+                range = Some(v.trim().to_string());
+            }
+        }
+    }
+
+    let send = |s: &mut std::net::TcpStream, status: &str| {
+        let _ = s.write_all(format!(
+            "HTTP/1.1 {}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+            status
+        ).as_bytes());
+    };
+
+    if method == "OPTIONS" {
+        let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Range\r\nAccess-Control-Allow-Methods: GET, HEAD\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    if method != "GET" && method != "HEAD" {
+        send(&mut stream, "405 Method Not Allowed");
+        return;
+    }
+
+    let token = target.trim_start_matches("/m/").split(|c: char| c == '/' || c == '?').next().unwrap_or("").to_string();
+    let path = match MEDIA_FILES.lock().unwrap().get(&token).cloned() {
+        Some(p) => p,
+        None => { send(&mut stream, "404 Not Found"); return; }
+    };
+    let mut file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(_) => { send(&mut stream, "404 Not Found"); return; }
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len == 0 { send(&mut stream, "404 Not Found"); return; }
+
+    // Range: bytes=a-b | bytes=a- | bytes=-n
+    let (mut start, mut end, partial) = (0u64, len - 1, range.is_some());
+    if let Some(r) = range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
+        let first = r.split(',').next().unwrap_or("").trim();
+        if let Some((a, z)) = first.split_once('-') {
+            let (a, z) = (a.trim(), z.trim());
+            if a.is_empty() {
+                if let Ok(n) = z.parse::<u64>() { start = len.saturating_sub(n); }
+            } else {
+                start = a.parse::<u64>().unwrap_or(0);
+                if !z.is_empty() { end = z.parse::<u64>().unwrap_or(len - 1).min(len - 1); }
+            }
+        }
+        if start > end || start >= len {
+            let _ = stream.write_all(format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", len
+            ).as_bytes());
+            return;
+        }
+    }
+    let count = end - start + 1;
+    let status = if partial { "206 Partial Content" } else { "200 OK" };
+    let mut hdr = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\nCache-Control: no-cache\r\nConnection: close\r\n",
+        status, media_mime(&path), count
+    );
+    if partial {
+        hdr.push_str(&format!("Content-Range: bytes {}-{}/{}\r\n", start, end, len));
+    }
+    hdr.push_str("\r\n");
+    if stream.write_all(hdr.as_bytes()).is_err() || method == "HEAD" {
+        return;
+    }
+    if file.seek(SeekFrom::Start(start)).is_err() { return; }
+    let _ = std::io::copy(&mut file.take(count), &mut stream);
+}
+
+fn ensure_media_server() -> Result<u16, String> {
+    let mut port = MEDIA_PORT.lock().unwrap();
+    if let Some(p) = *port { return Ok(p); }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let p = listener.local_addr().map_err(|e| e.to_string())?.port();
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            if let Ok(s) = conn {
+                thread::spawn(move || handle_media_conn(s));
+            }
+        }
+    });
+    log_info(&format!("media_server | ouvindo em 127.0.0.1:{}", p));
+    *port = Some(p);
+    Ok(p)
+}
+
+/// Registra um arquivo local e devolve uma URL http://127.0.0.1 para o <video>.
+#[tauri::command]
+fn media_url(path: String) -> Result<String, String> {
+    let pb = PathBuf::from(&path);
+    if !pb.is_file() {
+        return Err(format!("Arquivo não encontrado: {}", path));
+    }
+    let port = ensure_media_server()?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let token = format!("{:x}{:x}", nanos, std::process::id());
+    // Nome do arquivo no fim da URL (só para exibição/diagnóstico)
+    let name: String = pb
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("media.mp4")
+        .chars()
+        .map(|c: char| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    MEDIA_FILES.lock().unwrap().insert(token.clone(), pb);
+    Ok(format!("http://127.0.0.1:{}/m/{}/{}", port, token, name))
+}
+
 fn main() {
     // Captura panics e loga no arquivo
     std::panic::set_hook(Box::new(|info| {
@@ -1089,6 +1256,7 @@ fn main() {
             open_logs_folder,
             export_logs,
             download_url,
+            media_url,
         ])
         .run(tauri::generate_context!())
         .expect("error");

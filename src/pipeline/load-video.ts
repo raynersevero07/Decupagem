@@ -14,6 +14,7 @@ import {
 import { prepareWaveformInBackground } from '../waveform/index.js';
 import { importAnnotationsFromText } from '../io/index.js';
 import { openUnsupportedFormatModal } from '../ui/unsupported-format-modal.js';
+import { mediaSrc } from '../utils/media-src.js';
 
 export async function loadVideo(pickedPath?: string | string[]) {
   const callId = ++G.loadVideoCallId;
@@ -77,9 +78,8 @@ export async function loadVideo(pickedPath?: string | string[]) {
     return;
   }
 
-  const [{ open }, { convertFileSrc }, pathApi] = await Promise.all([
+  const [{ open }, pathApi] = await Promise.all([
     import('@tauri-apps/api/dialog'),
-    import('@tauri-apps/api/tauri'),
     import('@tauri-apps/api/path'),
   ]);
 
@@ -186,9 +186,7 @@ export async function loadVideo(pickedPath?: string | string[]) {
         resetAfterLoad(base);
 
         // ✅ Compatível nativamente → arquivo original. Só remux usa o proxy.
-        const videoSrc = check.canDirect
-          ? convertFileSrc(p)
-          : convertFileSrc(check.proxyPath);
+        const videoSrc = await mediaSrc(check.canDirect ? p : check.proxyPath);
 
         setVideoSrc(videoSrc);
         prepareWaveformInBackground(p).catch(console.error);

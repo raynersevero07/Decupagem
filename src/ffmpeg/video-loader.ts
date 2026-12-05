@@ -504,10 +504,10 @@ export async function loadVideoFile(
 }
 
 async function attachToPlayer(sourcePath: string, probe: ProbeInfoFull): Promise<void> {
-  const { convertFileSrc } = await import('@tauri-apps/api/tauri');
+  const { mediaSrc } = await import('../utils/media-src.js');
 
   DOM.player.crossOrigin = 'anonymous';
-  DOM.player.src = convertFileSrc(sourcePath);
+  DOM.player.src = await mediaSrc(sourcePath);
   DOM.player.load();
 
   G.state.segments = [];
