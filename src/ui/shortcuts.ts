@@ -26,6 +26,7 @@ export const DEFAULT_SHORTCUTS: ShortcutDef[] = [
   { id: 'pasteAnnot', label: 'Colar Anotações', category: 'Modais', defaultKey: 'Ctrl+Shift+P', customizable: true },
   { id: 'audioModels', label: 'Buscar Padrão', category: 'Modais', defaultKey: 'Ctrl+Shift+B', customizable: true },
   { id: 'openVideo', label: 'Abrir Vídeo', category: 'Ferramentas', defaultKey: 'Ctrl+O', customizable: true },
+  { id: 'openUrl', label: 'Abrir Vídeo por Link', category: 'Ferramentas', defaultKey: 'Ctrl+Shift+L', customizable: true },
   { id: 'closeVideo', label: 'Fechar Vídeo', category: 'Ferramentas', defaultKey: 'Ctrl+Shift+F', customizable: true },
   { id: 'exportSegments', label: 'Exportar', category: 'Ferramentas', defaultKey: 'Ctrl+Shift+E', customizable: true },
   { id: 'copySegments', label: 'Copiar', category: 'Ferramentas', defaultKey: 'Ctrl+Shift+C', customizable: true },

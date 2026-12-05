@@ -5,6 +5,7 @@ import { parseHHMMSSToSeconds, formatSecondsToHHMMSS, formatTimeMs } from '../ut
 import { togglePlay, changeSpeedByStep, frameBack, frameNext, seekBySeconds, setVolume, guardExec, shouldLockExecution, navigateTimelineByModifiers, previewNavigateByModifiers, handleTimelineWheelNavigation, updateSpeedDisplay, updateSpeedBadge, updatePlayButton, updateTimecode, syncExecutionLock, syncDropHintUI, showProgressBar, hideProgressBar, setLoadingProgress, resetAfterLoad, setVideoSrc, previewTogglePlay, previewSeek, grabPreviewTimeToInput, hardResetPlayer, hideVideoLoadingOverlay } from '../player/index.js';
 import { markIn, markOut, backspaceSelectedSegment, removeSegment, moveSegmentSelection, toggleTagSegment, toggleMergeMode, mergeSelectedSegments, selectSegment, getOrderedSegments } from '../segments/index.js';
 import { loadVideo } from '../pipeline/load-video.js';
+import { openUrlModal } from '../ui/open-url-modal.js';
 import { exportSegments, copySegmentsToClipboard, importFromTxtFile } from '../io/index.js';
 import { addNewTag, editTagConfig, removeTag, saveTagConfig, closeTagConfigModal, fillDetectionTagOptions, fillAudioModelTagOptions, startTagHotkeyCapture, isTagHotkeyCapturing } from '../tags/index.js';
 import { openAnnotateModal, closeAnnotateModal, saveAnnotation, openTimeEditModal, closeTimeEditModal, saveTimeEditModal, openSeekConfigModal, closeSeekConfigModal, saveSeekConfig, openRulerConfigModal, closeRulerConfigModal, saveRulerConfig, openPasteAnnotModal, closePasteAnnotModal, executePasteAnnotImport, openAudioModelsModal, closeAudioModelsModal, initDraggableModals, setAnnotateEditMode, navigateNoteHistory, activateModelsTab, updateTimeEditPrevTc } from '../ui/modals.js';
@@ -633,6 +634,7 @@ async function ocrCaptureForCurrentSegment() {
 function handleMenuAction(action: string) {
   switch (action) {
     case 'openVideo': loadVideo(); break;
+    case 'openUrl': openUrlModal(); break;
     case 'closeVideo':
   closeCurrentVideo();
   break;
@@ -736,6 +738,7 @@ export function setupKeyboardShortcuts() {
         case 'pasteAnnot': openPasteAnnotModal(); return;
         case 'audioModels': openAudioModelsModal(); return;
         case 'openVideo': loadVideo(); return;
+        case 'openUrl': openUrlModal(); return;
         case 'toggleWaveform': toggleWaveformMode(); return;
         case 'exportSegments': exportSegments(); return;
         case 'copySegments': copySegmentsToClipboard(); return;

@@ -883,6 +883,171 @@ fn setup_browser_shortcut_blockers(window: &tauri::Window) {
     let _ = window.eval(js);
 }
 
+// ═══════════════════════════════════════════════════════════
+// ABRIR VÍDEO POR LINK (download via curl)
+// ═══════════════════════════════════════════════════════════
+
+#[derive(Clone, Serialize)]
+struct UrlDownloadProgress {
+    job_id: String,
+    percent: f64,
+}
+
+/// Nome de arquivo seguro a partir da URL (último trecho do caminho, sem query).
+fn filename_from_url(url: &str) -> String {
+    let no_query = url.split(|c: char| c == '?' || c == '#').next().unwrap_or("");
+    let last = no_query.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let mut name: String = last
+        .chars()
+        .map(|c: char| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if name.is_empty() || name.starts_with('.') {
+        name = format!("video-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    }
+    if !name.contains('.') {
+        name.push_str(".mp4");
+    }
+    name
+}
+
+fn url_download_dir() -> PathBuf {
+    let base = tauri::api::path::download_dir()
+        .or_else(tauri::api::path::home_dir)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Decupagem")
+}
+
+#[tauri::command]
+async fn download_url(window: tauri::Window, job_id: String, url: String) -> Result<String, String> {
+    let lower = url.to_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("O link precisa começar com http:// ou https://".to_string());
+    }
+
+    let dir = url_download_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Não consegui criar {}: {}", dir.display(), e))?;
+    let dest = dir.join(filename_from_url(&url));
+
+    // Já baixado antes (mesmo nome, arquivo completo) → reaproveita
+    if let Ok(meta) = std::fs::metadata(&dest) {
+        if meta.len() > 0 {
+            log_info(&format!("download_url | reaproveitando {}", dest.display()));
+            return Ok(dest.to_string_lossy().to_string());
+        }
+    }
+
+    let part = dest.with_extension(format!(
+        "{}.part",
+        dest.extension().and_then(|e| e.to_str()).unwrap_or("mp4")
+    ));
+    log_info(&format!("download_url | job={} destino={}", job_id, dest.display()));
+
+    let flag = create_cancel_flag(job_id.clone());
+    let jid = job_id.clone();
+    let part_c = part.clone();
+    let dest_c = dest.clone();
+
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut cmd = StdCommand::new("curl");
+        cmd.args(["-L", "--fail", "--retry", "3", "-#", "-o"])
+            .arg(&part_c)
+            .arg(&url)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| format!("Não consegui iniciar o curl: {}", e))?;
+        let stderr = child.stderr.take();
+
+        // Lê o progresso do curl (-#) em outra thread: "####   42.3%"
+        let w = window.clone();
+        let jid_r = jid.clone();
+        let reader = thread::spawn(move || {
+            let mut last_err = String::new();
+            if let Some(mut err) = stderr {
+                use std::io::Read;
+                let re = Regex::new(r"(\d{1,3}(?:[.,]\d)?)%").unwrap();
+                let mut buf = [0u8; 4096];
+                let mut acc = String::new();
+                let mut last_pct = -1.0_f64;
+                loop {
+                    match err.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            acc.push_str(&String::from_utf8_lossy(&buf[..n]));
+                            if let Some(c) = re.captures_iter(&acc).last() {
+                                if let Ok(p) = c[1].replace(',', ".").parse::<f64>() {
+                                    if (p - last_pct).abs() >= 0.5 || p >= 100.0 {
+                                        last_pct = p;
+                                        let _ = w.emit("url-download-progress", UrlDownloadProgress { job_id: jid_r.clone(), percent: p });
+                                    }
+                                }
+                            }
+                            if acc.len() > 8192 {
+                                let mut cut = acc.len() - 512;
+                                while !acc.is_char_boundary(cut) { cut += 1; }
+                                acc = acc[cut..].to_string();
+                            }
+                        }
+                    }
+                }
+                last_err = acc.lines().filter(|l| l.contains("curl:")).last().unwrap_or("").to_string();
+            }
+            last_err
+        });
+
+        loop {
+            if flag.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                let _ = std::fs::remove_file(&part_c);
+                return Err("cancelado".to_string());
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let err_line = reader.join().unwrap_or_default();
+                    if !status.success() {
+                        let _ = std::fs::remove_file(&part_c);
+                        let msg = if err_line.contains("403") {
+                            "Acesso negado (403). O link pode ter expirado — gere um novo.".to_string()
+                        } else if err_line.is_empty() {
+                            format!("Falha no download (código {:?}).", status.code())
+                        } else {
+                            err_line.trim_start_matches(|c: char| c == '#' || c == ' ').to_string()
+                        };
+                        return Err(msg);
+                    }
+                    std::fs::rename(&part_c, &dest_c).map_err(|e| e.to_string())?;
+                    return Ok(());
+                }
+                Ok(None) => thread::sleep(std::time::Duration::from_millis(200)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    remove_cancel_flag(&job_id);
+    match result {
+        Ok(()) => {
+            log_info(&format!("download_url | concluído {}", dest.display()));
+            Ok(dest.to_string_lossy().to_string())
+        }
+        Err(e) => {
+            log_warn(&format!("download_url | job={} erro={}", job_id, e));
+            Err(e)
+        }
+    }
+}
+
 fn main() {
     // Captura panics e loga no arquivo
     std::panic::set_hook(Box::new(|info| {
@@ -890,7 +1055,14 @@ fn main() {
         log_error(&msg);
     }));
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // macOS: menu padrão do sistema (Editar → Copiar/Colar, Cmd+Q etc.).
+    // Sem ele, Cmd+V não funciona nos campos de texto do WebView.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(tauri::Menu::os_default("Decupagem"));
+
+    builder
         .setup(|app| {
             // Aplica o bloqueio de atalhos em TODAS as janelas
             for window in app.windows().values() {
@@ -916,6 +1088,7 @@ fn main() {
             log_frontend,
             open_logs_folder,
             export_logs,
+            download_url,
         ])
         .run(tauri::generate_context!())
         .expect("error");
