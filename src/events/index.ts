@@ -6,6 +6,7 @@ import { togglePlay, changeSpeedByStep, frameBack, frameNext, seekBySeconds, set
 import { markIn, markOut, backspaceSelectedSegment, removeSegment, moveSegmentSelection, toggleTagSegment, toggleMergeMode, mergeSelectedSegments, selectSegment, getOrderedSegments } from '../segments/index.js';
 import { loadVideo } from '../pipeline/load-video.js';
 import { openUrlModal } from '../ui/open-url-modal.js';
+import { confirmLeaveVideo, saveAnnotationsToVideo, syncVideoOpenFlag } from '../io/embedded-save.js';
 import { exportSegments, copySegmentsToClipboard, importFromTxtFile } from '../io/index.js';
 import { addNewTag, editTagConfig, removeTag, saveTagConfig, closeTagConfigModal, fillDetectionTagOptions, fillAudioModelTagOptions, startTagHotkeyCapture, isTagHotkeyCapturing } from '../tags/index.js';
 import { openAnnotateModal, closeAnnotateModal, saveAnnotation, openTimeEditModal, closeTimeEditModal, saveTimeEditModal, openSeekConfigModal, closeSeekConfigModal, saveSeekConfig, openRulerConfigModal, closeRulerConfigModal, saveRulerConfig, openPasteAnnotModal, closePasteAnnotModal, executePasteAnnotImport, openAudioModelsModal, closeAudioModelsModal, initDraggableModals, setAnnotateEditMode, navigateNoteHistory, activateModelsTab, updateTimeEditPrevTc } from '../ui/modals.js';
@@ -532,9 +533,16 @@ export function setupEventListeners() {
   setupShortcutsModal();
 }
 
+/** Fechar vídeo perguntando se salva as anotações no arquivo. */
+export async function requestCloseVideo() {
+  if (!(await confirmLeaveVideo('fechar'))) return;
+  closeCurrentVideo();
+}
+
 export function closeCurrentVideo() {
   const oldObjectUrl = G.currentObjectUrl;
   G.currentMediaOriginalPath = null;
+  void syncVideoOpenFlag();
   G.lastProbe = null;
   G.isLoadingVideo = false;
   G.currentObjectUrl = null;
@@ -636,8 +644,9 @@ function handleMenuAction(action: string) {
     case 'openVideo': loadVideo(); break;
     case 'openUrl': openUrlModal(); break;
     case 'closeVideo':
-  closeCurrentVideo();
+  void requestCloseVideo();
   break;
+    case 'saveEmbedded': void saveAnnotationsToVideo(); break;
     
     case 'editTimes': {
       if (G.state.currentSegmentId) {
@@ -748,7 +757,8 @@ export function setupKeyboardShortcuts() {
         case 'redo': performRedo(); return;
         case 'shortcuts': openShortcutsModal(); return;
         case 'resetSettings': void resetAllSettings(); return;
-        case 'closeVideo': closeCurrentVideo(); return;
+        case 'closeVideo': void requestCloseVideo(); return;
+        case 'saveEmbedded': void saveAnnotationsToVideo(); return;
       }
       return;
     }

@@ -50,6 +50,7 @@ Recursos baseados em FFmpeg:
 * Importação de arquivos `.txt` ou texto colado.
 * Extração de anotações incorporadas nos metadados do vídeo via `ffprobe`/ExifTool.
 * **Abrir vídeo por link** (`Ctrl+Shift+L` ou Arquivo › Abrir Vídeo por Link…): baixa o vídeo (ex.: link assinado do CloudFront) para `Downloads/Decupagem` e abre como arquivo local. Ao fechar o app, ele pergunta quais desses vídeos apagar.
+* **Salvar anotações no vídeo** (`Ctrl+Shift+S` ou Arquivo › Salvar Anotações no Vídeo): grava os segmentos no metadado de comentário do MP4/MOV (via ExifTool, sem reprocessar o vídeo). Ao fechar o vídeo, abrir outro ou sair do app com alterações não salvas, o Decupagem pergunta se quer salvar. Ao reabrir, as anotações voltam idênticas.
 
 ### Reprodução
 

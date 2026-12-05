@@ -4,6 +4,7 @@
  * "app-close-requested"; a resposta volta pelo comando `finish_close`.
  */
 import { isTauriRuntime } from '../utils/common.js';
+import { confirmLeaveVideo } from '../io/embedded-save.js';
 
 type DownloadedVideo = { path: string; name: string; size: number };
 
@@ -131,6 +132,18 @@ export async function setupCloseDownloadsPrompt() {
   ]);
   await listen('app-close-requested', async () => {
     if (open) return;
+    open = true;
+    // 1) Anotações não salvas no vídeo aberto
+    let proceed = false;
+    try {
+      proceed = await confirmLeaveVideo('sair');
+    } catch (e) {
+      console.error('[CLOSE] falha ao salvar anotações:', e);
+      proceed = true;
+    }
+    open = false;
+    if (!proceed) return;
+    // 2) Vídeos baixados por link
     try {
       const videos = await invoke<DownloadedVideo[]>('list_downloaded_videos');
       if (!videos.length) {

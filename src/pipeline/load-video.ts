@@ -15,6 +15,7 @@ import { prepareWaveformInBackground } from '../waveform/index.js';
 import { importAnnotationsFromText } from '../io/index.js';
 import { openUnsupportedFormatModal } from '../ui/unsupported-format-modal.js';
 import { mediaSrc } from '../utils/media-src.js';
+import { confirmLeaveVideo, markAnnotationsSaved, syncVideoOpenFlag } from '../io/embedded-save.js';
 
 export async function loadVideo(pickedPath?: string | string[]) {
   const callId = ++G.loadVideoCallId;
@@ -77,6 +78,9 @@ export async function loadVideo(pickedPath?: string | string[]) {
     input.click();
     return;
   }
+
+  // Vídeo aberto com anotações não salvas → pergunta antes de trocar
+  if (G.currentMediaOriginalPath && !(await confirmLeaveVideo('abrir outro'))) return;
 
   const [{ open }, pathApi] = await Promise.all([
     import('@tauri-apps/api/dialog'),
@@ -195,6 +199,10 @@ export async function loadVideo(pickedPath?: string | string[]) {
           importDraftsToState(parseEmbeddedCopyTextToDrafts(pendingImportText), 'replace');
           pendingImportText = null;
         }
+
+        // Estado recém-aberto = "salvo" (o que veio do arquivo)
+        markAnnotationsSaved();
+        void syncVideoOpenFlag();
 
         opened = true;
       } else {

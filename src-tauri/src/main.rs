@@ -1222,6 +1222,13 @@ fn media_url(path: String) -> Result<String, String> {
 lazy_static! {
     static ref ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
     static ref LAST_CLOSE_ASK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static ref VIDEO_OPEN: AtomicBool = AtomicBool::new(false);
+}
+
+/// O frontend avisa se há vídeo aberto (pode ter anotações não salvas).
+#[tauri::command]
+fn set_video_open(open: bool) {
+    VIDEO_OPEN.store(open, Ordering::Relaxed);
 }
 
 #[derive(Clone, Serialize)]
@@ -1280,7 +1287,9 @@ fn finish_close(app: tauri::AppHandle, delete_paths: Vec<String>) -> Result<(), 
 
 /// true = pode fechar já; false = perguntamos ao usuário (evento enviado ao frontend)
 fn ask_before_close(window: &tauri::Window) -> bool {
-    if ALLOW_CLOSE.load(Ordering::Relaxed) || downloaded_videos().is_empty() {
+    if ALLOW_CLOSE.load(Ordering::Relaxed)
+        || (!VIDEO_OPEN.load(Ordering::Relaxed) && downloaded_videos().is_empty())
+    {
         return true;
     }
     // Segurança: segundo pedido de fechar em menos de 3 s fecha direto
@@ -1383,6 +1392,7 @@ fn main() {
             media_url,
             list_downloaded_videos,
             finish_close,
+            set_video_open,
         ])
         .run(tauri::generate_context!())
         .expect("error");

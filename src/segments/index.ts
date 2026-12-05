@@ -1,3 +1,4 @@
+import { decodeEmbedData } from '../io/embed-format.js';
 import { G } from '../globals.js';
 import { DOM } from '../dom/refs.js';
 import { formatTimeMs, parseTimeToMs } from '../utils/time.js';
@@ -592,6 +593,10 @@ export function suggestFreeHotkey(): string {
 }
 
 export function parseEmbeddedCopyTextToDrafts(raw: string): import('../types.js').ImportedDraft[] {
+  // Salvo pelo próprio Decupagem → dados exatos
+  const exact = decodeEmbedData(String(raw ?? ""));
+  if (exact) return exact;
+
   const text = String(raw ?? "")
     .replace(/\u0000/g, "")
     .replace(/\u00A0/g, " ")
