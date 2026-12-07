@@ -1,0 +1,66 @@
+name: Release macOS (.pkg)
+
+# Dispara ao enviar uma tag tipo v4.2.0-mac.1 (ou manualmente pela aba Actions)
+on:
+  push:
+    tags: ['v*-mac*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do release (ex.: v4.2.0-mac.1)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14   # Apple Silicon (arm64)
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: FFmpeg / FFprobe / ExifTool
+        run: bash scripts/setup-binaries-mac.sh
+
+      - name: Compilar app
+        run: |
+          npm ci --no-audit --no-fund
+          npm run tauri build
+
+      - name: Gerar .pkg
+        run: bash scripts/build-pkg-mac.sh dist-pkg
+
+      - name: Publicar no Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DMG=$(ls src-tauri/target/release/bundle/dmg/*.dmg | head -1)
+          cp "$DMG" dist-pkg/
+          cat > notes.md <<'NOTES'
+          Decupagem para **macOS (Apple Silicon — M1/M2/M3/M4)**.
+
+          **Instalação:** baixe o `.pkg` e abra. Como o app não é assinado pela Apple, na primeira vez o macOS bloqueia: abra **Ajustes do Sistema › Privacidade e Segurança** e clique em **Abrir Mesmo Assim** (ou clique com o botão direito no .pkg › Abrir).
+
+          Novidades desta versão para Mac:
+          - Abrir vídeo por link (Ctrl+Shift+L), com opção de apagar os vídeos baixados ao sair
+          - Vídeos grandes (horas / >1 GB) tocam normalmente
+          - Salvar anotações dentro do vídeo (Ctrl+Shift+S), com aviso ao sair sem salvar
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-pkg/* --clobber
+          else
+            gh release create "$TAG" dist-pkg/* --title "Decupagem $TAG (macOS)" --notes-file notes.md --target "$GITHUB_SHA"
+          fi
